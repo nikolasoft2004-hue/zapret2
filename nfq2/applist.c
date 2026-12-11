@@ -36,46 +36,46 @@ static void ut_oom_recover(void *item)
 	oom = true;
 }
 
-#define WINAPP_PATH_MAX 1024
+#define APP_PATH_MAX 1024
 
-static struct winapp_appfilter *winapp_appfilter_entry_alloc(const winapp_applist *applist)
+static struct appfilter *appfilter_entry_alloc(const struct applist *applist)
 {
-	struct winapp_appfilter *entry = malloc(sizeof(struct winapp_appfilter));
+	struct appfilter *entry = malloc(sizeof(struct appfilter));
 	if (entry) entry->applist = applist;
 	return entry;
 }
-static struct winapp_appfilter *winapp_appfilter_search(struct winapp_appfilter_head *head, const winapp_applist *applist)
+static struct appfilter *appfilter_search(struct appfilter_head *head, const struct applist *applist)
 {
-	struct winapp_appfilter *entry;
+	struct appfilter *entry;
 	if (applist)
 		LIST_FOREACH(entry, head, next)
-		if (entry->applist == applist) return entry;
+			if (entry->applist == applist) return entry;
 	return NULL;
 }
-struct winapp_appfilter *winapp_appfilter_add(struct winapp_appfilter_head *head, const winapp_applist *applist)
+struct appfilter *appfilter_add(struct appfilter_head *head, const struct applist *applist)
 {
-	struct winapp_appfilter *entry = winapp_appfilter_entry_alloc(applist);
+	struct appfilter *entry = appfilter_entry_alloc(applist);
 	if (entry) LIST_INSERT_HEAD(head, entry, next);
 	return entry;
 }
-struct winapp_appfilter *winapp_appfilter_add_checked(struct winapp_appfilter_head *head, const winapp_applist *applist)
+struct appfilter *appfilter_add_checked(struct appfilter_head *head, const struct applist *applist)
 {
-	struct winapp_appfilter *entry = winapp_appfilter_search(head, applist);
-	return entry ? entry : winapp_appfilter_add(head, applist);
+	struct appfilter *entry = appfilter_search(head, applist);
+	return entry ? entry : appfilter_add(head, applist);
 
 }
-bool winapp_appfilter_copy(struct winapp_appfilter_head *to, const struct winapp_appfilter_head *from)
+bool appfilter_copy(struct appfilter_head *to, const struct appfilter_head *from)
 {
-	struct winapp_appfilter *item, *entry;
+	struct appfilter *item, *entry;
 
 	LIST_FOREACH(item, from, next)
-		if (!winapp_appfilter_add_checked(to, item->applist))
+		if (!appfilter_add_checked(to, item->applist))
 			return false;
 	return true;
 }
-void winapp_appfilter_destroy(struct winapp_appfilter_head *head)
+void appfilter_destroy(struct appfilter_head *head)
 {
-	struct winapp_appfilter *entry;
+	struct appfilter *entry;
 	while ((entry = LIST_FIRST(head)))
 	{
 		LIST_REMOVE(entry, next);
@@ -84,25 +84,59 @@ void winapp_appfilter_destroy(struct winapp_appfilter_head *head)
 }
 
 
-void winapp_applists_destroy(struct winapp_applist **applists)
+static void applist_entry_destroy(struct applist *entry)
 {
-	struct winapp_applist *elem, *tmp;
-	HASH_ITER(hh, *applists, elem, tmp)
+	strpool_destroy(&entry->items);
+	free(entry->str);
+	free(entry);
+}
+void applist_destroy(struct applist_head *head)
+{
+	struct applist *entry;
+	while ((entry = LIST_FIRST(head)))
 	{
-		strpool_destroy(&elem->items);
-		free(elem->str);
-		HASH_DEL(*applists, elem);
-		free(elem);
+		LIST_REMOVE(entry, next);
+		applist_entry_destroy(entry);
 	}
 }
-struct winapp_applist *winapp_applist_search(struct winapp_applist *applists, const char *name)
+struct applist *applist_search(struct applist_head *head, const char *name)
 {
-	struct winapp_applist *list;
-
-	if (!name) return false;
-	HASH_FIND_STR(applists, name, list);
-	return list;
+	struct applist *entry;
+	if (name)
+		LIST_FOREACH(entry, head, next)
+			if (!strcmp(entry->str, name))
+				return entry;
+	return NULL;
 }
+static struct applist *applist_entry_alloc(const char *name)
+{
+	struct applist *entry = malloc(sizeof(struct applist));
+	if (!entry) return NULL;
+	if (name)
+	{
+		if (!(entry->str = strdup(name)))
+		{
+			free(entry);
+			return NULL;
+		}
+		entry->items = NULL;
+	}
+	else
+		entry->str = NULL;
+	return entry;
+}
+static struct applist *applist_add_unchecked(struct applist_head *head, const char *name)
+{
+	struct applist *entry = applist_entry_alloc(name);;
+	if (entry) LIST_INSERT_HEAD(head, entry, next);
+	return entry;
+}
+static struct applist *applist_add_checked(struct applist_head *head, const char *name)
+{
+	struct applist *entry = applist_search(head, name);
+	return entry ? entry : applist_add_unchecked(head, name);
+}
+
 
 
 #ifdef __CYGWIN__
@@ -142,12 +176,12 @@ static char *process_name_from_wide(LPCWSTR path)
 // strips path , lowers chars, utf-8 compatible. result is malloc-ed
 static char *normalize_process_name(const char *input)
 {
-	WCHAR wide[WINAPP_PATH_MAX];
-	if (!input || !*input || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, -1, wide, WINAPP_PATH_MAX)) return NULL;
+	WCHAR wide[APP_PATH_MAX];
+	if (!input || !*input || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, -1, wide, APP_PATH_MAX)) return NULL;
 	return process_name_from_wide(wide);
 }
 
-static bool applist_add_process(struct winapp_applist *list, const char *input)
+static bool applist_add_process(struct applist *list, const char *input)
 {
 	char *normalized = normalize_process_name(input);
 	if (!normalized) return false;
@@ -158,8 +192,9 @@ static bool applist_add_process(struct winapp_applist *list, const char *input)
 
 #else
 
-static bool applist_add_process(struct winapp_applist *list, const char *input)
+static bool applist_add_process(struct applist *list, const char *input)
 {
+	// not implemented
 	return strpool_add_checked(&list->items, input);
 }
 
@@ -167,17 +202,7 @@ static bool applist_add_process(struct winapp_applist *list, const char *input)
 #endif
 
 
-static struct winapp_applist *applist_add(struct winapp_applist **applists, const char *name)
-{
-	struct winapp_applist *list;
-	HASH_FIND_STR(*applists, name, list);
-	if (list) return list;
-	ADD_STR_POOL(struct winapp_applist, applists, name, strlen(name));
-	elem->items = NULL;
-	return elem;
-}
-
-static bool applist_load_file(struct winapp_applist *list, const char *filename)
+static bool applist_load_file(struct applist *list, const char *filename)
 {
 	FILE *f = fopen(filename, "r");
 	if (!f)
@@ -186,7 +211,7 @@ static bool applist_load_file(struct winapp_applist *list, const char *filename)
 		return false;
 	}
 
-	char line[WINAPP_PATH_MAX];
+	char line[APP_PATH_MAX];
 	bool first_line = true, ok = true;
 
 	while (fgets(line, sizeof(line), f))
@@ -218,12 +243,13 @@ static bool applist_load_file(struct winapp_applist *list, const char *filename)
 	return ok;
 }
 
-bool winapp_applist_add(struct winapp_applist **applists, const char *name)
+bool applist_add_spec(struct applist_head *head, const char *spec)
 {
 	char *copy, *sep, *p;
-	struct winapp_applist *list;
+	struct applist *list;
 	bool ok = true;
-	if (!name || !(copy = strdup(name))) return false;
+
+	if (!spec || !(copy = strdup(spec))) return false;
 	sep = strchr(copy, ':');
 	if (!sep || sep == copy || !sep[1])
 	{
@@ -232,7 +258,7 @@ bool winapp_applist_add(struct winapp_applist **applists, const char *name)
 	}
 	*sep++ = 0;
 	trim(copy);
-	if (!(list = applist_add(applists, copy)))
+	if (!(list = applist_add_checked(head, copy)))
 	{
 		free(copy);
 		return false;
@@ -356,7 +382,7 @@ bool IsLocalIpv6(const void* ip6_bytes)
 
 
 #ifdef __CYGWIN__
-static DWORD winapp_process_for_conn_tcp4(uint8_t l3proto, uint8_t l4proto, DWORD src_addr, DWORD dst_addr, uint16_t src_port, uint16_t dst_port)
+static DWORD app_process_for_conn_tcp4(uint8_t l3proto, uint8_t l4proto, DWORD src_addr, DWORD dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	PMIB_TCPTABLE2 TcpTable = NULL;
 	ULONG res, bufSize = 0;
@@ -416,7 +442,7 @@ static DWORD winapp_process_for_conn_tcp4(uint8_t l3proto, uint8_t l4proto, DWOR
 	free(TcpTable);
 	return Pid;
 }
-static DWORD winapp_process_for_conn_udp4(uint8_t l3proto, uint8_t l4proto, DWORD src_addr, DWORD dst_addr, uint16_t src_port, uint16_t dst_port)
+static DWORD app_process_for_conn_udp4(uint8_t l3proto, uint8_t l4proto, DWORD src_addr, DWORD dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	PMIB_UDPTABLE_OWNER_PID UdpTable = NULL;
 	DWORD Pid, k, res, bufSize = 0;
@@ -458,7 +484,7 @@ static DWORD winapp_process_for_conn_udp4(uint8_t l3proto, uint8_t l4proto, DWOR
 	free(UdpTable);
 	return Pid;
 }
-static DWORD winapp_process_for_conn_tcp6(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
+static DWORD app_process_for_conn_tcp6(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	static const uint8_t zero_ip6[16] = { 0 };
 	PMIB_TCP6TABLE2 TcpTable = NULL;
@@ -519,7 +545,7 @@ static DWORD winapp_process_for_conn_tcp6(uint8_t l3proto, uint8_t l4proto, cons
 	free(TcpTable);
 	return Pid;
 }
-static DWORD winapp_process_for_conn_udp6(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
+static DWORD app_process_for_conn_udp6(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	static const uint8_t zero_ip6[16] = { 0 };
 	PMIB_UDP6TABLE_OWNER_PID UdpTable = NULL;
@@ -607,7 +633,7 @@ static char *process_name_for_pid(UINT32 pid)
 
 
 // network byte order !
-char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
+char *app_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	DWORD Pid = 0;
 	switch (l3proto)
@@ -616,10 +642,10 @@ char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_
 		switch (l4proto)
 		{
 		case IPPROTO_TCP:
-			Pid = winapp_process_for_conn_tcp4(l3proto, l4proto, *(const PDWORD)src_addr, *(const PDWORD)dst_addr, src_port, dst_port);
+			Pid = app_process_for_conn_tcp4(l3proto, l4proto, *(const PDWORD)src_addr, *(const PDWORD)dst_addr, src_port, dst_port);
 			break;
 		case IPPROTO_UDP:
-			Pid = winapp_process_for_conn_udp4(l3proto, l4proto, *(const PDWORD)src_addr, *(const PDWORD)dst_addr, src_port, dst_port);
+			Pid = app_process_for_conn_udp4(l3proto, l4proto, *(const PDWORD)src_addr, *(const PDWORD)dst_addr, src_port, dst_port);
 			break;
 		}
 		break;
@@ -627,10 +653,10 @@ char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_
 		switch (l4proto)
 		{
 		case IPPROTO_TCP:
-			Pid = winapp_process_for_conn_tcp6(l3proto, l4proto, src_addr, dst_addr, src_port, dst_port);
+			Pid = app_process_for_conn_tcp6(l3proto, l4proto, src_addr, dst_addr, src_port, dst_port);
 			break;
 		case IPPROTO_UDP:
-			Pid = winapp_process_for_conn_udp6(l3proto, l4proto, src_addr, dst_addr, src_port, dst_port);
+			Pid = app_process_for_conn_udp6(l3proto, l4proto, src_addr, dst_addr, src_port, dst_port);
 			break;
 		}
 		break;
@@ -639,19 +665,19 @@ char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_
 }
 
 
-void winapp_cleanup(void)
+void app_cleanup(void)
 {
 	ClearLocalIpCache();
 }
 
 #else
 
-char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
+char *app_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port)
 {
 	// not implemented
 	return NULL;
 }
-void winapp_cleanup(void)
+void app_cleanup(void)
 {
 	// not implemented
 }

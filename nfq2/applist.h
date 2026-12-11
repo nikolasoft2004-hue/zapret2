@@ -10,28 +10,30 @@
 
 #include "pools.h"
 
-typedef struct winapp_applist
+struct applist
 {
 	char *str;
 	struct str_pool *items;
-	UT_hash_handle hh;
-} winapp_applist;
-struct winapp_applist *winapp_applist_search(struct winapp_applist *applists, const char *name);
-void winapp_applists_destroy(struct winapp_applist **applists);
-bool winapp_applist_add(struct winapp_applist **applists, const char *name);
-
-struct winapp_appfilter {
-	const winapp_applist *applist;
-	LIST_ENTRY(winapp_appfilter) next;
+	LIST_ENTRY(applist) next;
 };
-LIST_HEAD(winapp_appfilter_head, winapp_appfilter);
-struct winapp_appfilter *winapp_appfilter_add(struct winapp_appfilter_head *head, const winapp_applist *applist);
-struct winapp_appfilter *winapp_appfilter_add_checked(struct winapp_appfilter_head *head, const winapp_applist *applist);
-bool winapp_appfilter_copy(struct winapp_appfilter_head *to, const struct winapp_appfilter_head *from);
-void winapp_appfilter_destroy(struct winapp_appfilter_head *head);
+LIST_HEAD(applist_head, applist);
+struct applist *applist_search(struct applist_head *head, const char *name);
+void applist_destroy(struct applist_head *head);
+bool applist_add_spec(struct applist_head *head, const char *spec);
+
+struct appfilter
+{
+	const struct applist *applist;
+	LIST_ENTRY(appfilter) next;
+};
+LIST_HEAD(appfilter_head, appfilter);
+struct appfilter *appfilter_add(struct appfilter_head *head, const struct applist *applist);
+struct appfilter *appfilter_add_checked(struct appfilter_head *head, const struct applist *applist);
+bool appfilter_copy(struct appfilter_head *to, const struct appfilter_head *from);
+void appfilter_destroy(struct appfilter_head *head);
 
 // network byte order !
-char *winapp_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port);
-void winapp_cleanup(void);
+char *app_process_for_conn(uint8_t l3proto, uint8_t l4proto, const void *src_addr, const void *dst_addr, uint16_t src_port, uint16_t dst_port);
+void app_cleanup(void);
 
 #endif
