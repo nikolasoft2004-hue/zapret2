@@ -813,7 +813,12 @@ static bool ipcache_get_hostname(const struct in_addr *a4, const struct in6_addr
 			ntopa46(a4, a6, s, sizeof(s));
 			DLOG("got cached hostname for %s : %s (is_ip=%u)\n", s, ipc->hostname, ipc->hostname_is_ip);
 		}
-		snprintf(hostname, hostname_buf_len, "%s", ipc->hostname);
+		if (hostname_buf_len)
+		{
+			size_t l = strnlen(ipc->hostname, hostname_buf_len - 1);
+			memcpy(hostname, ipc->hostname, l);
+			hostname[l] = 0;
+		}
 		if (hostname_is_ip) *hostname_is_ip = ipc->hostname_is_ip;
 	}
 	else
@@ -1811,14 +1816,18 @@ static bool feed_dns_response(const uint8_t *a, size_t len)
 	if (!params.cache_hostname) return true;
 
 	// check of minimum header length and response flag
-	uint16_t k, typ, off, dlen, qcount = a[4]<<8 | a[5], acount = a[6]<<8 | a[7];
+	uint16_t k, typ, off, dlen, qcount, acount;
 	char s_ip[INET6_ADDRSTRLEN];
 	const uint8_t *b = a, *p;
 	const uint8_t *e = b + len;
 	size_t nl;
 	char name[256] = "";
 
-	if (!qcount || len<12 || !(a[2]&0x80)) return false;
+	if (len<12 || !(a[2]&0x80)) return false;
+	qcount = a[4]<<8 | a[5];
+	if (!qcount) return false;
+	acount = a[6]<<8 | a[7];
+
 	if (!acount)
 	{
 		DLOG("skipping DNS response without answer\n");

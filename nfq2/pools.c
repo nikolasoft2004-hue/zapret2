@@ -999,8 +999,12 @@ static void ipcache4Destroy(ip_cache4 **ipcache)
 static void ipcache4Key(ip4if *key, const struct in_addr *a, const char *iface)
 {
 	memset(key,0,sizeof(*key)); // make sure everything is zero
-	key->addr = *a;
-	if (iface) snprintf(key->iface,sizeof(key->iface),"%s",iface);
+	memcpy(&key->addr, a, sizeof(*a));
+	if (iface)
+	{
+		size_t l = strnlen(iface, sizeof(key->iface) - 1);
+		memcpy(key->iface, iface, l);
+	}
 }
 static ip_cache4 *ipcache4Find(ip_cache4 *ipcache, const struct in_addr *a, const char *iface)
 {
@@ -1057,8 +1061,12 @@ static void ipcache6Destroy(ip_cache6 **ipcache)
 static void ipcache6Key(ip6if *key, const struct in6_addr *a, const char *iface)
 {
 	memset(key,0,sizeof(*key)); // make sure everything is zero
-	key->addr = *a;
-	if (iface) snprintf(key->iface,sizeof(key->iface),"%s",iface);
+	memcpy(&key->addr, a, sizeof(*a));
+	if (iface)
+	{
+		size_t l = strnlen(iface, sizeof(key->iface) - 1);
+		memcpy(key->iface, iface, l);
+	}
 }
 static ip_cache6 *ipcache6Find(ip_cache6 *ipcache, const struct in6_addr *a, const char *iface)
 {
