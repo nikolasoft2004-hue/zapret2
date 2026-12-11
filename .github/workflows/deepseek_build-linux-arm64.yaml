@@ -126,3 +126,90 @@ jobs:
           name: zapret2-linux-arm64
           path: zapret2-*.tar.xz
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-linux-arm64 ]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      repo_dir: zapret2-${{ github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: ${{ env.repo_dir }}
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        id: bins
+        with:
+          path: ${{ env.repo_dir }}/binaries
+          pattern: zapret2-*
+
+      - name: Install upx
+        shell: bash
+        env:
+          VER_OLD: 4.2.4
+        run: |
+          # old upx works for old kernels like 2.6.26
+          curl -Lo - https://github.com/upx/upx/releases/download/v$VER_OLD/upx-$VER_OLD-amd64_linux.tar.xz | tar -Jx upx-$VER_OLD-amd64_linux/upx
+          sudo cp upx-$VER_OLD-amd64_linux/upx /usr/local/bin/upx_old
+          rm -r upx-$VER_OLD-amd64_linux/upx
+
+      - name: Prepare binaries
+        shell: bash
+        run: |
+          cd ${{ steps.bins.outputs.download-path }}
+          run_upx_old() {
+            upx_old --best --lzma $@ || true
+          }
+          run_dir() {
+            for f in $dir/* ; do
+              case $f in
+                *.tar.xz )
+                  tar -C $dir -xvf $f && rm $f
+                  run_upx_old $dir/*
+                  ;;
+              esac
+            done
+            mv $dir $1
+          }
+          for dir in * ; do
+            if [ -d $dir ]; then
+              echo "Processing $dir"
+              case $dir in
+                *-linux-arm64 ) run_dir linux-arm64 ;;
+              esac
+            fi
+          done
+          ls -lhR
+
+      - name: Create release bundles
+        run: |
+          rm -rf ${{ env.repo_dir }}/.git*
+          find ${{ env.repo_dir }}/binaries -type f -exec sha256sum {} \; >sha256sum.txt
+          tar --owner=0 --group=0 -c ${{ env.repo_dir }} | pigz -11 >${{ env.repo_dir }}.tar.gz
+          zip -9qr ${{ env.repo_dir }}.zip ${{ env.repo_dir }}
+          (
+            cd ${{ env.repo_dir }}
+            rm -rf binaries/{android*,freebsd*,win*} \
+                   init.d/{openrc,pfsense,runit,s6,systemd,windivert.filter.examples} \
+                   nfq2 ip2net mdig docs Makefile
+            pigz -11 lua/*.lua
+          )
+          tar --owner=0 --group=0 -c ${{ env.repo_dir }} | pigz -11 >${{ env.repo_dir }}-openwrt-embedded.tar.gz
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          prerelease: false
+          draft: false
+          body: |
+            ### zapret2 ${{ github.ref_name }}
+          files: |
+            zapret2*.tar.gz
+            zapret2*.zip
+            sha256sum.txt
