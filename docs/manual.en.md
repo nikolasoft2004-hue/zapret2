@@ -32,6 +32,7 @@
   - [Virtual machines](#virtual-machines)
   - [Sandbox](#sandbox)
   - [Interpreter mode](#interpreter-mode)
+    - [Builtin modules](#builtin-modules)
   - [Calling Lua code](#calling-lua-code)
     - [Passing blobs](#passing-blobs)
     - [In-profile filters](#in-profile-filters)
@@ -650,6 +651,7 @@ General parameters for all versions - nfqws2, dvtws2, winws2.
  --comment=any_text                                     ; any text. ignored
  --intercept=0|1                                        ; allow interception. 0 - no, 1 - yes. If 0 lua-init scripts are executed then process exits. NFQUEUE is not initialized.
  --interpreter                                          ; Lua interpreter mode. sandbox and interception disabled
+ --lua-mods=0|1                                         ; 0 disables built-in Lua modules
  --daemon                                               ; detach from the console (daemonize)
  --chdir[=path]                                         ; change current directory. if no path specified use the executable file directory - EXEDIR
  --pidfile=<filename>                                   ; write PID to a file
@@ -879,7 +881,7 @@ If an autohostlist is present, the profile is always selected as long as a hostn
 
 - If a host is in the exclusion lists, no action is taken, and no attempt is made to determine if the resource is reachable.
 - If a host is not in the exclusion lists but is in the inclusion lists, the strategy is applied without attempting to verify resource reachability.
-- If a host is in neither the exclusion nor the inclusion lists, no strategy is applied, and access failure detection begins. If a failure occurs, the failure counter increments. If a success occurs or the time interval between failures exceeds `--hostlist-auto-fail-time`, the counter resets.
+- If a host is in neither the exclusion nor the inclusion lists, no strategy is applied, and access failure detection begins. If a failure occurs, the failure counter increments. If a success occurs or the time interval since the last failure in the series exceeds `--hostlist-auto-fail-time`, the counter resets.
 When the counter reaches `--hostlist-auto-fail-threshold`, the host is added to the auto-list.
 On the next request, the host will be treated as if it were in the inclusion list.
 - Hostlist and ipset files are reloaded automatically when modified - restarting `nfqws2` is not required.
@@ -1052,6 +1054,16 @@ The `--dry-run` parameter allows you to test the validity of command-line option
 
 Most desktop hypervisors break bypass techniques when the network is connected via the hypervisor's built-in NAT. This is the default setting. A bridged connection is required. This issue is confirmed to exist in both VMware and VirtualBox.
 
+
+The reason for this behavior is typically that hypervisors do not implement full NAT at the packet routing level.
+Instead, they function much like certain VPNs on Android: they intercept packets via a `tun` interface, reconstruct the connections from them, and then establish outbound connections using OS-level sockets.
+It’s something like `tun2socks`.
+Clearly, this completely breaks zapret, as the packets it generates do not go directly onto the network but are instead intercepted and processed by the software.
+When you enable a bridge, the hypervisor stops intercepting these packets and sends them out onto the network exactly as they are.
+In desktop hypervisors, a bridge can usually be enabled with a single click effectively extending the host's network environment into the VM.
+Another solution is to use a "host-only" virtual network adapter and configure routing with NAT at the OS level.
+However, in that case, you would need to address DNS, DHCP, and SLAAC (or DHCPv6 for IPv6) or alternatively, configure static network settings on the client.
+
 ## Sandbox
 
 For security purposes, nfqws2 drops its privileges after initialization.
@@ -1105,6 +1117,37 @@ The interpreter mode is provided to utilize Lua engine to run external scripts w
 It can be useful for any purpose - for example, to implement your own strategy testing scripts.
 You can use 'os.execute' to launch the engine and test tools.
 If nfqws2 is linked dynamically you can load any external Lua modules.
+
+
+### Builtin modules
+
+In interpreter mode even when statically linked the `linenoise` module (designed for interactive user interaction via the terminal) is available, as is a subset of the `luaposix` module.
+`luaposix` provides a wide range of calls for managing files, processes and signals, along with utility functions for handling file paths and more.
+It has been stripped down to reduce the size of the binary. If you prefer, you can disable the loading of built-in modules by using the `--lua-mods=0` flag and instead use full-featured dynamic modules.
+Outside of interpreter mode, these built-in modules are not available.
+
+[luaposix docs](https://luaposix.github.io/luaposix)
+
+[luanoise docs](https://github.com/hoelzro/lua-linenoise)
+
+The following table describes which modules remain in the stripped down version of `luaposix` and which functions have been kept. If a module does not appear in the table, it has been removed entirely.
+
+
+| Module         | Available functions |
+| :------------- | :------------------ |
+| posix.dirent   | all |
+| posix.errno    | all |
+| posix.fcntl    | all |
+| posix.glob     | all |
+| posix.libgen   | all |
+| posix.signal   | all |
+| posix.stdlib   | getenv, setenv, realpath |
+| posix.termio   | all |
+| posix.time     | nanosleep |
+| posix.unistd   | all |
+| posix.sys.stat | all |
+| posix.sys.wait | all |
+
 
 ### Passing blobs
 
