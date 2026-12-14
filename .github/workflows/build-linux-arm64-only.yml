@@ -1,4 +1,4 @@
-name: build-linux-arm64-only
+name: build-linux-arm64-upx
 run-name: ${{ startsWith(github.ref, 'refs/tags/v') && format('Release {0}', github.ref_name) || null }}
 
 on:
@@ -161,16 +161,16 @@ jobs:
           make -C zapret2 CFLAGS_PIC= LDFLAGS_PIE=-static LUA_JIT=$LJIT LUA_CFLAGS="$LCFLAGS" LUA_LIB="$LLIB" -j$(nproc)
 
 
-      # Match the original release pipeline: UPX 4.2.4, --best --lzma.
+      # Match the original release pipeline: UPX 5.3.1, --best --lzma.
       - name: Install UPX
         run: |
-          VER_OLD=4.2.4
+          VER_OLD=5.3.1
           curl -Lo - https://github.com/upx/upx/releases/download/v$VER_OLD/upx-$VER_OLD-amd64_linux.tar.xz | tar -Jx upx-$VER_OLD-amd64_linux/upx
           sudo install upx-$VER_OLD-amd64_linux/upx /usr/local/bin/upx_old
 
       - name: Compress and package Linux ARM64 binaries
         run: |
-          upx_old --best --lzma zapret2/binaries/my/* || true
+          upx_old --lzma --best zapret2/binaries/my/* || true
           tar -C zapret2/binaries/my -cJf zapret2-linux-arm64.tar.xz .
 
       - name: Upload artifacts
