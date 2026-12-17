@@ -536,7 +536,10 @@ ipfw add $RULE divert $PORT_DIVERT tcp from any $PORTS_TCP to any in not diverte
 ipfw add $RULE divert $PORT_DIVERT udp from any $PORTS_UDP to any in not diverted recv $IFACE_WAN
 ```
 
-While traffic interception via `pf divert-to` is theoretically possible, the loop prevention mechanism is broken in practice, making `pf` unusable for this purpose.
+While traffic interception via `pf divert-to` is theoretically possible, the loop prevention mechanism is available only in FreeBSD 15+.
+Even on the recent versions this mechainsm cannot prevent reinjection of the dvtws2-generated packets. Other means also do not work with pf.
+Problem looks unsolvable.
+
 On pfSense and OPNsense, additional steps are required to enable both `pf` and `ipfw` simultaneously. This frequently leads to issues, conflicts, and glitches.
 
 ## Traffic interception in the OpenBSD kernel
@@ -732,7 +735,7 @@ Specific parameters for dvtws2:
  --uid=uid[:gid1,gid2,...]                   ; change uid/gid to the specified numeric values
 ```
 
-Specific parameters for winws2:
+Specific parameters for winws2 and nfqws2 :
 
 ```
 APPLIST:
@@ -740,6 +743,11 @@ APPLIST:
  --filter-applist=name1[,name2]              ; profile filter : comma separated list of applist names
  --filter-applist-neg=[0|1]                  ; profile filter : invert applist check result
  --filter-app-status=known|unknown           ; profile filter : is process name known ?
+```
+
+Specific parameters for winws2:
+
+```
 WINDIVERT:
  --wf-iface=<int>[.<int>]                    ; WinDivert constructor: network interface number
  --wf-l3=ipv4|ipv6                           ; WinDivert constructor: IP version
