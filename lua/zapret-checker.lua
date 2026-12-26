@@ -46,8 +46,10 @@ CHECKER = {
 }
 
 local posix_sys_wait = require "posix.sys.wait"
+local posix_sys_stat = require "posix.sys.stat"
 local posix_unistd = require "posix.unistd"
 local posix_stdio = require "posix.stdio"
+local posix_stdlib = require "posix.stdlib"
 local posix_libgen = require "posix.libgen"
 local posix_time = require "posix.time"
 local posix_signal = require "posix.signal"
@@ -55,7 +57,9 @@ local posix_glob = require "posix.glob"
 
 -- lua exit guard timer. if something goes wrong it fill not let pktws run in the background indefinitely
 local GUARDED="--lua-init=timer_set('exit_guard',function(name,data) io.stderr:write('exit_guard\\n'); os.exit(3000); end,20000,true)"
-local UNAME, ZAPRET_BASE, MDIG, LUABASE
+local MDIG = os.getenv("MDIG")
+local LUADIR = os.getenv("LUADIR")
+local UNAME, ARCH, LUABASE
 local WIN_L3PROTO, WIN_L4PROTO, WIN_PORT, WIN_IP_FILTER
 local MDIG_CACHE={}
 local CURL_HDR_FILE="/tmp/luacheck-hdr-"..getpid()
@@ -64,9 +68,51 @@ local PROCESS_GROUP_ID
 -- fill constants once
 local function prepare()
 	UNAME=sysname()
-	ZAPRET_BASE=posix_libgen.dirname(os.getenv('EXEDIR'))
-	MDIG=ZAPRET_BASE..'/mdig/mdig'
-	LUABASE={'--lua-init=@'..ZAPRET_BASE..'/lua/zapret-lib.lua', '--lua-init=@'..ZAPRET_BASE..'/lua/zapret-antidpi.lua'}
+	ARCH=uname().machine
+
+	local zapret_base = os.getenv("ZAPRET_BASE")
+	if zapret_base then
+		zapret_base=posix_stdlib.realpath(zapret_base)
+		if not zapret_base then
+			error("ZAPRET_BASE not found")
+		end
+		LUADIR=posix_stdlib.realpath(LUADIR or (zapret_base.."/lua"))
+		MDIG=posix_stdlib.realpath(MDIG or (zapret_base.."/mdig/mdig"))
+	else
+		-- guess where MDIG and LUADIR are
+		-- EXE and EXEDIR point to the real binary path, not to the link it was launched from
+		-- EXEDIR it can be /opt/zapret2/binaries/arch (if linked from /opt/zapret2/nfq2) or /opt/zapret2/nfq2 (if not linked)
+		local exedir = os.getenv('EXEDIR')
+		local mdig=posix_stdlib.realpath(exedir.."/mdig")
+		if mdig then
+			-- mdig in the same directory as we are
+			zapret_base=posix_stdlib.realpath(exedir.."/../..")
+		else
+			mdig=posix_stdlib.realpath(exedir.."/../mdig/mdig")
+			if mdig then
+				zapret_base=posix_stdlib.realpath(exedir.."/..")
+			end
+		end
+		if zapret_base=='/' then zapret_base=nil end -- something wrong, detection failed
+		if not MDIG then MDIG=mdig end
+		if MDIG then MDIG=posix_stdlib.realpath(MDIG) end
+		if LUADIR then
+			LUADIR=posix_stdlib.realpath(LUADIR)
+		else
+			LUADIR=posix_stdlib.realpath(exedir.."/lua")
+			if not LUADIR and zapret_base then
+				LUADIR=posix_stdlib.realpath(zapret_base.."/lua")
+			end
+		end
+	end
+	if not MDIG then
+		error("mdig not found")
+	end
+	if not LUADIR then
+		error("LUADIR not found")
+	end
+
+	LUABASE={'--lua-init=@'..LUADIR..'/zapret-lib.lua', '--lua-init=@'..LUADIR..'/zapret-antidpi.lua'}
 end
 
 prepare()
@@ -395,7 +441,6 @@ end
 function curl_test_start(target)
 	local ip = target.ips[math.random(1,#target.ips)]
 	local opt = {
-		"-o","/dev/null",
 		"-SsA",CHECKER.USER_AGENT,
 		"--max-time",CHECKER.CURL_MAX_TIME,
 		"--connect-to","::["..ip.."]:"..target.port}
@@ -412,7 +457,9 @@ function curl_test_start(target)
 		print(CHECKER.CURL.." "..make_separator_list(opt,' ','"'))
 	end
 
-	local p = process_execute(CHECKER.CURL, opt, nil, PROCESS_STD_REDIRECT)
+	-- in CYGWIN we can't know if we launch native windows or cygwin curl
+	-- "-o /dev/null" curl option will not work if it's windows curl
+	local p = process_execute(CHECKER.CURL, opt, io.open("/dev/null","w") or PROCESS_STD_CLOSE, PROCESS_STD_REDIRECT)
 	if p.pid then
 		p.hdrfile = hdrfile -- save hdrfile
 		p.target = target
@@ -436,6 +483,7 @@ function curl_test_wait(p)
 		res = parse_http_hdr_file(p.hdrfile, p.target.domain)
 		posix_unistd.unlink(p.hdrfile)
 	end
+
 	res.stderr = p.stderr:read("*a"):gsub("[\r\n]+$", "") -- trim EOL
 	p.stderr:close()
 	res.curl_code=r3
@@ -666,11 +714,15 @@ function strategy_curl_single_tester(target, working, strategy)
 
 	local available=true
 	local res
+	local pktws
 
-	local pktws = pktws_up(strategy, PROCESS_STD_CLOSE)
-	if not pktws.pid then
-		print("pktws error : "..pktws.errcode.." : "..pktws.errmsg)
-		return false
+	-- do not run pktws for empty stratos
+	if strategy and #strategy>0 then
+		pktws = pktws_up(strategy, PROCESS_STD_CLOSE)
+		if not pktws.pid then
+			print("pktws error : "..pktws.errcode.." : "..pktws.errmsg)
+			return false
+		end
 	end
 	if target.parallel==1 and target.repeats>1 then
 		local p={}
@@ -703,7 +755,9 @@ function strategy_curl_single_tester(target, working, strategy)
 			end
 		end
 	end
-	process_kill_wait(pktws.pid, posix_signal.SIGKILL) -- kill as fast as possible
+	if pktws then
+		process_kill_wait(pktws.pid, posix_signal.SIGKILL) -- kill as fast as possible
+	end
 	if target.repeats>1 then
 		print(available and "!!!!! AVAILABLE !!!!!" or "UNAVAILABLE")
 	end
@@ -726,6 +780,12 @@ end
 -- any number of parameters (...) is passed to the tester
 -- returns working strategy table
 local function strategy_curl_tester_unprotected(target, tester, ...)
+	local function copy_per_test_settings(to,from)
+		-- copy per-test settings
+		to.repeats = from.repeats or 1
+		to.parallel = from.parallel or 0
+		to.scanlevel = from.scanlevel or "standard"
+	end
 	local curl_target, errcode, errmsg
 	local all_working={}
 	for i,url in ipairs(target.urls) do
@@ -735,10 +795,7 @@ local function strategy_curl_tester_unprotected(target, tester, ...)
 				table.insert(all_working,{url=url, domain=curl_target.domain, curl_opt=target.curl_opt, l3proto=l3proto, l4proto=target.l4proto, working={}})
 				local working = all_working[#all_working].working
 
-				-- copy per-test settings
-				curl_target.repeats = target.repeats
-				curl_target.parallel = target.parallel
-				curl_target.scanlevel = target.scanlevel
+				copy_per_test_settings(curl_target, target)
 
 				-- test without strategy
 				if strategy_curl_single_tester(curl_target,working) and target.scanlevel~="force" then
@@ -774,7 +831,7 @@ local function cleanup_temp_files()
 end
 -- delete firewall rules, temp files and kill child processes
 local function cleanup()
-	kill_all_children(posix_signal.SIGTERM)
+	kill_all_children(posix_signal.SIGKILL)
 	posix_unistd.unlink(CURL_HDR_FILE)
 	pktws_unprepare()
 	wait_all_children()
@@ -827,48 +884,50 @@ function strategy_curl_report_result(working)
 end
 
 -- check linear strategy list produced by stratos_list_factory
--- target and protocol filters are produced by vars_vactory
-function luacheck_list(stratos_list_factory, vars_factory)
-	local v = vars_factory()
-	local stratos = stratos_list_factory()
-
-	-- can depend on curl version. curl linked with old mbedTLS does not support --tls-max
+-- stratos = strategy list , vars = blockcheck compatible options
+function luacheck_list(stratos, vars)
+	-- tester knows nothing about TLS version. it's determined only by curl options.
+	-- options can depend on curl version. curl linked with old mbedTLS does not support --tls-max and will fail
 	local TLS12_MOD={"--tlsv1.2","--tls-max","1.2"}
 	local TLS13_MOD={"--tlsv1.3","--tls-max","1.3"}
 
+	-- check engine requires full URLs, not blockcheck-compatible domain or domain/uri
 	local target_http_urls={}
 	local target_https_urls={}
-	for i,dom in ipairs(v.DOMAINS) do
+	for i,dom in ipairs(vars.DOMAINS) do
 		table.insert(target_http_urls,"http://"..dom)
 		table.insert(target_https_urls,"https://"..dom)
 	end
 
+	-- stratos are not strategy_curl_tester target's part. they are strategy_curl_list specific parameter.
+	-- strategy_curl_tester know nothing about stratos and do not use.
+	-- we put them to the targets table just because it's convinient - stratos depend on test target
 	local targets = {}
-	if v.ENABLE_HTTP==1 then
+	if vars.ENABLE_HTTP==1 then
 		table.insert(targets,
-		 {l3proto=v.ipvs,l4proto="tcp",urls=target_http_urls,
-		  repeats = v.REPEATS, parallel = v.PARALLEL, scanlevel = v.SCANLEVEL,
+		 {l3proto=vars.ipvs,l4proto="tcp",urls=target_http_urls,
+		  repeats = vars.REPEATS, parallel = vars.PARALLEL, scanlevel = vars.SCANLEVEL,
 		  stratos=stratos.http})
 	end
-	if v.ENABLE_HTTPS_TLS12==1 then
+	if vars.ENABLE_HTTPS_TLS12==1 then
 		table.insert(targets,
-		 {l3proto=v.ipvs,l4proto="tcp",urls=target_https_urls,
-		  curl_opt = array_append(TLS12_MOD, v.CURL_HTTPS_GET~=1 and {"-I"} or {}),
-		  repeats = v.REPEATS, parallel = v.PARALLEL, scanlevel = v.SCANLEVEL,
+		 {l3proto=vars.ipvs,l4proto="tcp",urls=target_https_urls,
+		  curl_opt = array_append(TLS12_MOD, vars.CURL_HTTPS_GET~=1 and {"-I"} or {}),
+		  repeats = vars.REPEATS, parallel = vars.PARALLEL, scanlevel = vars.SCANLEVEL,
 		  stratos=stratos.https_12})
 	end
-	if v.ENABLE_HTTPS_TLS13==1 then
+	if vars.ENABLE_HTTPS_TLS13==1 then
 		table.insert(targets,
-		 {l3proto=v.ipvs,l4proto="tcp",urls=target_https_urls,
-		  curl_opt = array_append(TLS13_MOD, v.CURL_HTTPS_GET~=1 and {"-I"} or {}),
-		  repeats = v.REPEATS, parallel = v.PARALLEL, scanlevel = v.SCANLEVEL,
+		 {l3proto=vars.ipvs,l4proto="tcp",urls=target_https_urls,
+		  curl_opt = array_append(TLS13_MOD, vars.CURL_HTTPS_GET~=1 and {"-I"} or {}),
+		  repeats = vars.REPEATS, parallel = vars.PARALLEL, scanlevel = vars.SCANLEVEL,
 		  stratos=stratos.https_13})
 	end
-	if v.ENABLE_HTTP3==1 then
+	if vars.ENABLE_HTTP3==1 then
 		table.insert(targets,
-		 {l3proto=v.ipvs,l4proto="udp",urls=target_https_urls,
-		  curl_opt = array_append({"--http3-only"}, v.CURL_HTTPS_GET~=1 and {"-I"} or {}),
-		  repeats = v.REPEATS, parallel = v.PARALLEL, scanlevel = v.SCANLEVEL,
+		 {l3proto=vars.ipvs,l4proto="udp",urls=target_https_urls,
+		  curl_opt = array_append({"--http3-only"}, vars.CURL_HTTPS_GET~=1 and {"-I"} or {}),
+		  repeats = vars.REPEATS, parallel = vars.PARALLEL, scanlevel = vars.SCANLEVEL,
 		  stratos=stratos.http3})
 	end
 
@@ -876,8 +935,12 @@ function luacheck_list(stratos_list_factory, vars_factory)
 
 	local all_working={}
 	for i,target in ipairs(targets) do
+		-- call strategy_curl_tester for all targets. it prepares curl_target for every url and calls tester function "strategy_curl_list_tester"
+		-- target.stratos is specific parameter for strategy_curl_list_tester
+		-- collect and combine working stratos from all targets
 		all_working = array_append(all_working, strategy_curl_tester(target, strategy_curl_list_tester, target.stratos))
 	end
+	-- now report what worked. output is sorted by domain,url,l3proto,p4proto
 	print("\n* SUMMARY\n")
 	strategy_curl_report_result(all_working)
 end
@@ -940,7 +1003,7 @@ function stratos_example()
 end
 
 function luacheck_example()
-	luacheck_list(stratos_example, blockcheck_vars)
+	luacheck_list(stratos_example(), blockcheck_vars())
 end
 
 
@@ -1001,5 +1064,5 @@ end
 
 function luacheck_example_interactive()
 	print()
-	luacheck_list(stratos_example, blockcheck_vars_interactive)
+	luacheck_list(stratos_example(), blockcheck_vars_interactive())
 end
