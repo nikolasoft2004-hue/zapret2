@@ -377,9 +377,11 @@ copy_openwrt()
 
 	mkdir "$2/nfq2" "$2/ip2net" "$2/mdig" "$2/binaries" "$2/binaries/$ARCH" "$2/init.d" "$2/tmp" "$2/files"
 	cp -R "$1/files/fake" "$2/files"
-	cp -R "$1/common" "$1/ipset" "$1/blockcheck2.d" "$1/lua" "$2"
+	cp -R "$1/common" "$1/ipset" "$1/lua" "$2"
+	[ -d "$1/blockcheck2.d" ] && cp -R "$1/blockcheck2.d" "$2"
 	cp -R "$1/init.d/openwrt" "$1/init.d/custom.d.examples.linux" "$2/init.d"
-	cp "$1/config" "$1/config.default" "$1/install_easy.sh" "$1/uninstall_easy.sh" "$1/install_bin.sh" "$1/install_prereq.sh" "$1/blockcheck2.sh" "$2"
+	cp "$1/config" "$1/config.default" "$1/install_easy.sh" "$1/uninstall_easy.sh" "$1/install_bin.sh" "$1/install_prereq.sh" "$1/luacheck.sh" "$2"
+	[ -f "$1/blockcheck2.sh" ] && cp "$1/blockcheck2.sh" "$2"
 	cp "$BINDIR/nfqws2" "$BINDIR/ip2net" "$BINDIR/mdig" "$2/binaries/$ARCH"
 }
 
@@ -406,14 +408,9 @@ fix_perms()
 	for f in \
 install_bin.sh \
 blockcheck2.sh \
+luacheck.sh \
 install_easy.sh \
 install_prereq.sh \
-files/huawei/E8372/zapret-ip \
-files/huawei/E8372/unzapret-ip \
-files/huawei/E8372/run-zapret-hostlist \
-files/huawei/E8372/unzapret \
-files/huawei/E8372/zapret \
-files/huawei/E8372/run-zapret-ip \
 ipset/get_exclude.sh \
 ipset/clear_lists.sh \
 ipset/create_ipset.sh \
@@ -446,32 +443,39 @@ uninstall_easy.sh \
 
 _backup_settings()
 {
-	local i=0
+	local f i=0
+	local tmpfile tmpdir="/tmp/zapret2-bkp"
+	rm -rf "$tmpdir"
+	mkdir -m 700 "$tmpdir"
 	for f in "$@"; do
 		# safety check
 		[ -z "$f" -o "$f" = "/" ] && continue
 
-		[ -f "$ZAPRET_TARGET/$f" ] && cp -f "$ZAPRET_TARGET/$f" "/tmp/zapret2-bkp-$i"
-		[ -d "$ZAPRET_TARGET/$f" ] && cp -rf "$ZAPRET_TARGET/$f" "/tmp/zapret2-bkp-$i"
+		tmpfile="$tmpdir/zapret2-bkp-$i"
+		[ -f "$ZAPRET_TARGET/$f" ] && cp -f "$ZAPRET_TARGET/$f" "$tmpfile"
+		[ -d "$ZAPRET_TARGET/$f" ] && cp -rf "$ZAPRET_TARGET/$f" "$tmpfile"
 		i=$(($i+1))
 	done
 }
 _restore_settings()
 {
-	local i=0
+	local f i=0
+	local tmpfile tmpdir="/tmp/zapret2-bkp"
 	for f in "$@"; do
 		# safety check
 		[ -z "$f" -o "$f" = "/" ] && continue
 
-		[ -f "/tmp/zapret2-bkp-$i" ] && {
-			mv -f "/tmp/zapret2-bkp-$i" "$ZAPRET_TARGET/$f" || rm -f "/tmp/zapret2-bkp-$i"
+		tmpfile="$tmpdir/zapret2-bkp-$i"
+		[ -f "$tmpfile" ] && {
+			mv -f "$tmpfile" "$ZAPRET_TARGET/$f" || rm -f "$tmpfile"
 		}
-		[ -d "/tmp/zapret2-bkp-$i" ] && {
+		[ -d "$tmpfile" ] && {
 			[ -d "$ZAPRET_TARGET/$f" ] && rm -r "$ZAPRET_TARGET/$f"
-			mv -f "/tmp/zapret2-bkp-$i" "$ZAPRET_TARGET/$f" || rm -r "/tmp/zapret2-bkp-$i"
+			mv -f "$tmpfile" "$ZAPRET_TARGET/$f" || rm -r "$tmpfile"
 		}
 		i=$(($i+1))
 	done
+	rmdir "$tmpdir"
 }
 backup_restore_settings()
 {
